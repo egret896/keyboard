@@ -47,6 +47,8 @@ internal class ConversionSession(private val context: Context) {
         clientContext = null
     }
 
+    fun reapplyRequest() { mozc?.reapplyRequest() }
+
     fun applyInputStyle(value: InputStyle) {
         style = value
         if (usesMozc) native().applyInputStyle(value)

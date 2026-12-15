@@ -23,6 +23,7 @@ import org.mozc.android.inputmethod.japanese.protobuf.ProtoCommands.SessionComma
  * refreshed whenever the layout's [InputStyle] changes.
  */
 class MozcSession(context: Context) {
+    private val appContext = context.applicationContext
 
     private val engine: MozcEngine? = MozcEngine.get(context)
 
@@ -85,6 +86,13 @@ class MozcSession(context: Context) {
      */
     var clientContext: MozcContext? = null
 
+    /** 設定が変わったあと、mozc への要求（候補の出し方）を送りなおす。 */
+    fun reapplyRequest() {
+        val style = currentStyle ?: return
+        currentStyle = null
+        applyInputStyle(style)
+    }
+
     fun applyInputStyle(style: InputStyle) {
         if (style == currentStyle) return
         val engine = engine ?: return
@@ -98,7 +106,7 @@ class MozcSession(context: Context) {
             // 絵文字の候補を、変換だけでなく予測でも出す（きんにく → 💪）
             .setEmojiRewriterCapability(Request.RewriterCapability.ALL_VALUE)
             .setUpdateInputModeFromSurroundingText(false)
-            .setAutoPartialSuggestion(true)
+            .setAutoPartialSuggestion(io.github.soichi11208.zinna.settings.ImeSettings(appContext).partialCandidates)
             // Upstream's default is 9, which is a page for a desktop candidate window and too few
             // for a strip the user can scroll and expand. The cost is a slightly longer
             // candidate_window in each response; the field that actually dominated the payload,

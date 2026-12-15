@@ -394,6 +394,8 @@ private fun CandidateCard() {
     var smart by remember { mutableStateOf(settings.smartCandidates) }
     var english by remember { mutableStateOf(settings.englishCandidates) }
     var translate by remember { mutableStateOf(settings.translateButton) }
+    var emoji by remember { mutableStateOf(settings.emojiCandidates) }
+    var partial by remember { mutableStateOf(settings.partialCandidates) }
 
     SectionCard("予測変換") {
         SettingSwitch(
@@ -417,6 +419,22 @@ private fun CandidateCard() {
             body = "カタカナ語を打つと、英語の綴りも候補に出します（あびりてぃ → ability、みーてぃんぐ → meeting）。約5万6千語",
             checked = english,
         ) { english = it; settings.englishCandidates = it }
+
+        HorizontalDivider()
+
+        SettingSwitch(
+            title = "絵文字の候補",
+            body = "変換候補に絵文字も出します（てんし → 👼 😇、きんにく → 💪）",
+            checked = emoji,
+        ) { emoji = it; settings.emojiCandidates = it }
+
+        HorizontalDivider()
+
+        SettingSwitch(
+            title = "前の方だけの候補",
+            body = "「めあ」と打ったとき、「め」だけの候補（登録した言葉など）も出します。押すと残りの文字（あ）は続きとして残ります。OFFなら、打った文字ぜんぶに合う候補だけ出します",
+            checked = partial,
+        ) { partial = it; settings.partialCandidates = it }
 
         HorizontalDivider()
 

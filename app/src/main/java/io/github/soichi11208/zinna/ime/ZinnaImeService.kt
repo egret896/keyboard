@@ -78,6 +78,10 @@ class ZinnaImeService : InputMethodService() {
             if (settings.zenzaiPlusEnabled) zenzai.syncDictionary { zenzaiDictionary = it }
             else zenzaiDictionary = emptyList()
             showIdleActions()
+        } else if (key == "partial_candidates") {
+            // 候補の出し方を mozc に送りなおす（入力中の文字は先に確定する）
+            if (isComposing) render(session.submit())
+            session.reapplyRequest()
         } else if (key == io.github.soichi11208.zinna.mozc.UserDictionary.REVISION_KEY && settings.zenzaiPlusEnabled) {
             zenzai.syncDictionary { zenzaiDictionary = it }
         }
@@ -181,6 +185,7 @@ class ZinnaImeService : InputMethodService() {
         settings = ImeSettings(this)
         EnglishCandidates.preload(this)
         SymbolReadings.preload(this)
+        EmojiCandidates.preload(this)
         ZipCodes.preload(this)
         session = ConversionSession(this)
         zenzai = ZenzaiEngine(this) {
@@ -473,6 +478,15 @@ class ZinnaImeService : InputMethodService() {
             showIdleActions()
             return
         }
+        // 入力中の文字の「中」をタップして、カーソルをそこへ動かした。
+        // mozc のカーソルは自分で動かさないと右端のままなので、次に打った字が右端に入ってしまう。
+        //   かに|たべたい ← タップ → 「みそ」を打つと かにたべたいみそ になっていた
+        if (isComposing && candidatesStart >= 0 && newSelStart == newSelEnd &&
+            newSelStart in candidatesStart..candidatesEnd &&
+            android.os.SystemClock.uptimeMillis() - lastRenderAt > SELF_SELECTION_MS
+        ) {
+            syncMozcCaret(newSelStart - candidatesStart, candidatesEnd - candidatesStart)
+        }
         // candidatesStart < 0 means the editor is no longer showing a composing region.
         // （送信ボタンでアプリが欄を空にしたときもここに来る）
         if (candidatesStart < 0 && isComposing) {
@@ -484,6 +498,34 @@ class ZinnaImeService : InputMethodService() {
             lastState = null
             showIdleActions()
         }
+    }
+
+    /** 自分で入力中の文字を書きかえた時刻。そのあとすぐ届く「カーソルが動いた」知らせは、自分のものなので無視する。 */
+    private var lastRenderAt = 0L
+
+    /**
+     * 画面のタップで動かされたカーソルの位置（入力中の文字の先頭から何文字目か）に、
+     * mozc のカーソルも合わせる。◀▶ キーと同じ「左/右」を必要な回数だけ送る。
+     */
+    private fun syncMozcCaret(offset: Int, composingLength: Int) {
+        val state = lastState ?: return
+        // 変換中（候補を選んでいる最中）は、左右は「文節の移動」になるので触らない
+        if (!state.hasComposition || state.focusedCandidateIndex >= 0) return
+        if (composingLength != state.preedit.length || offset == state.preeditCursor) return
+        val delta = offset - state.preeditCursor
+        toggleTimeout.cancel()
+        session.stopKeyToggling()
+        lastTableKey = null
+        var latest: MozcSession.State? = null
+        repeat(kotlin.math.abs(delta)) {
+            latest = session.sendSpecialKey(
+                if (delta < 0) KeyEvent.SpecialKey.LEFT else KeyEvent.SpecialKey.RIGHT
+            ) ?: latest
+        }
+        val moved = latest ?: return
+        // 文字は変わっていないはず。変わっていたら、何もしない（次の入力で mozc の表示に合わせる）
+        if (moved.preedit != state.preedit) return
+        lastState = moved
     }
 
     override fun onFinishInput() {
@@ -1098,6 +1140,7 @@ class ZinnaImeService : InputMethodService() {
 
         isComposing = state.hasComposition
         lastState = state
+        lastRenderAt = android.os.SystemClock.uptimeMillis()
         if (!state.hasComposition) translateMode = false
 
         // 確定した直後：前に続けて打った言葉（続きの予測）＋ mozc の予測
@@ -1206,6 +1249,12 @@ class ZinnaImeService : InputMethodService() {
             val english = EnglishCandidates.lookup(state.preeditReading)
                 .mapIndexed { i, t -> MozcSession.Candidate(-5000 - i, t) }
             if (english.isNotEmpty()) out = (out.take(1) + english + out.drop(1)).distinctBy { it.text }
+        }
+        // 絵文字（てんし → 👼 😇、きんにく → 💪）を、2番目の候補のすぐ後ろに
+        if (settings.emojiCandidates) {
+            val emoji = EmojiCandidates.lookup(state.preeditReading, out.take(5).map { it.text })
+                .mapIndexed { i, t -> MozcSession.Candidate(EMOJI_ID_BASE - i, t) }
+            if (emoji.isNotEmpty()) out = (out.take(2) + emoji + out.drop(2)).distinctBy { it.text }
         }
         if (settings.smartCandidates) {
             val calc = SmartCandidates.calculate(state.preedit).mapIndexed { i, t -> MozcSession.Candidate(-2000 - i, t) }
@@ -1323,7 +1372,9 @@ class ZinnaImeService : InputMethodService() {
     private fun onCandidateSelected(candidate: MozcSession.Candidate) {
         if (candidate.id == TRANSLATE_ID) { toggleTranslate(); return }
         if (candidate.id == TRANSLATE_NONE_ID) return
-        val translated = candidate.id <= TRANSLATE_ID_BASE && candidate.id > TRANSLATE_ID_BASE - 100
+        // 英訳と絵文字は覚えない（覚えると、ふつうの変換の先頭に出てきてしまう）
+        val translated = (candidate.id <= TRANSLATE_ID_BASE && candidate.id > TRANSLATE_ID_BASE - 100) ||
+            (candidate.id <= EMOJI_ID_BASE && candidate.id > EMOJI_ID_BASE - 100)
         translateMode = false
         forgetDeleted()
         // 英訳は覚えない（覚えると、ふつうの変換にも英語が出てくるようになるので）
@@ -1744,9 +1795,12 @@ class ZinnaImeService : InputMethodService() {
         private const val UNDO_LABEL = "元に戻す"
         private const val PRIVATE_OFF_LABEL = "プライベートモード：オフ"
         private const val NEXT_ID_BASE = -7000
+        /** 自分で書きかえたあと、この時間のうちに届くカーソル移動の知らせは無視する。 */
+        private const val SELF_SELECTION_MS = 400L
         private const val TRANSLATE_ID = -10000
         private const val TRANSLATE_NONE_ID = -10001
         private const val TRANSLATE_ID_BASE = -11000
+        private const val EMOJI_ID_BASE = -12000
         private const val EMAIL_ID_BASE = -6000
         private const val HOBBY_DEFAULT_BG = 0xFF2A1640.toInt()
         private const val HOBBY_OFF_LABEL = "趣味ボードに切り替える"

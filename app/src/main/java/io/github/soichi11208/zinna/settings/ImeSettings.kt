@@ -238,6 +238,19 @@ class ImeSettings(private val context: Context) {
         get() = prefs.getBoolean("translate_button", true)
         set(v) { prefs.edit().putBoolean("translate_button", v).apply() }
 
+    /** 変換候補に絵文字も出す（てんし → 👼 😇）。 */
+    var emojiCandidates: Boolean
+        get() = prefs.getBoolean("emoji_candidates", true)
+        set(v) { prefs.edit().putBoolean("emoji_candidates", v).apply() }
+
+    /**
+     * 「前の方だけ」の候補を出す（めあ と打って、め の候補が出る）。
+     * 押すと残りの文字（あ）が続きとして残るので、OFF（初期値）では出さない。
+     */
+    var partialCandidates: Boolean
+        get() = prefs.getBoolean("partial_candidates", false)
+        set(v) { prefs.edit().putBoolean("partial_candidates", v).apply() }
+
     var smartCandidates: Boolean
         get() = prefs.getBoolean("smart_candidates", true)
         set(v) { prefs.edit().putBoolean("smart_candidates", v).apply(); bumpRevision() }
