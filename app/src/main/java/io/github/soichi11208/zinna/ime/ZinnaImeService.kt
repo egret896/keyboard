@@ -32,10 +32,12 @@ import io.github.soichi11208.zinna.keyboard.KeyOutput
 import io.github.soichi11208.zinna.keyboard.KeySpec
 import io.github.soichi11208.zinna.keyboard.KeyboardLayout
 import io.github.soichi11208.zinna.keyboard.SplitLayout
+import io.github.soichi11208.zinna.keyboard.TapModel
 import io.github.soichi11208.zinna.keyboard.KeyboardPanelView
 import io.github.soichi11208.zinna.keyboard.SymbolPanelView
 import io.github.soichi11208.zinna.keyboard.Anim
 import io.github.soichi11208.zinna.keyboard.LayoutRepository
+import io.github.soichi11208.zinna.mozc.SecureStore
 import io.github.soichi11208.zinna.settings.ImeSettings
 import io.github.soichi11208.zinna.settings.SettingsActivity
 import io.github.soichi11208.zinna.settings.UserDictionaryActivity
@@ -291,6 +293,8 @@ class ZinnaImeService : InputMethodService() {
             guideStyle = guideStyleFor(loaded)
             listener = FlickKeyboardView.OnKeyOutputListener(::onKeyOutput)
             flickThresholdDp = settings.flickThresholdDp
+            tapModel = if (settings.tapAdapt) this@ZinnaImeService.tapModel else null
+            tapLearning = !isPasswordField(currentInputEditorInfo?.inputType ?: 0)
             holdToClear = settings.holdToClear
             gaugeFillMs = settings.clearChargeMs
             oneHand = effectiveOneHand()
@@ -404,6 +408,8 @@ class ZinnaImeService : InputMethodService() {
         if (settings.revision != builtFromRevision) {
             setInputView(onCreateInputView())
         }
+        syncTapModel()
+        keyboardView?.tapLearning = !isPasswordField(info?.inputType ?: 0)
         applyPrivacy(info)
         keyboardView?.enterIcon = enterIconFor(info)
         // 送信ボタンを押すと、アプリは入力欄を空にして入力をやり直させる（restarting = true）。
@@ -534,6 +540,7 @@ class ZinnaImeService : InputMethodService() {
         toggleTimeout.cancel()
         // mozc が覚えたことを、すぐファイルに書く（アプリが止められても消えないように）
         session.syncLearning()
+        saveTapModel()
         cancelZenzai()
         lastState = null
         // Anything half-composed at this point can no longer be committed anywhere sensible.
@@ -547,6 +554,7 @@ class ZinnaImeService : InputMethodService() {
     override fun onDestroy() {
         getSharedPreferences(ImeSettings.NAME, Context.MODE_PRIVATE)
             .unregisterOnSharedPreferenceChangeListener(conversionSettingsListener)
+        saveTapModel()
         zenzai.close()
         clipboardPollingActive = false
         clipboardPoller.shutdownNow()
@@ -1503,6 +1511,31 @@ class ZinnaImeService : InputMethodService() {
         keyboard.visibility = View.GONE
         Anim.fadeIn(panel)
         panel.visibility = View.VISIBLE
+    }
+
+    // ---------------------------------------------------------------- 指のクセ
+
+    private var tapResetsSeen = 0
+    private val tapFile by lazy { java.io.File(applicationContext.filesDir, TapModel.FILE) }
+
+    /** 指のクセは文字を含まないので、プライベートモードの間も、ふだんと同じものを使って覚える。 */
+    private val tapModel: TapModel by lazy {
+        tapResetsSeen = settings.tapResets
+        TapModel().apply { load(SecureStore.read(tapFile).orEmpty()) }
+    }
+
+    /** 設定画面でリセットされていたら、覚えているぶんも捨てる。 */
+    private fun syncTapModel() {
+        val model = tapModel
+        if (tapResetsSeen == settings.tapResets) return
+        tapResetsSeen = settings.tapResets
+        model.clear()
+    }
+
+    private fun saveTapModel() {
+        syncTapModel()
+        tapModel.flush()
+        if (tapModel.dirty) SecureStore.write(tapFile, tapModel.save())
     }
 
     // ---------------------------------------------------------------- プライベートモード
