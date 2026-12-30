@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.soichi11208.zinna.keyboard.FlickGuideStyle
 import io.github.soichi11208.zinna.keyboard.KeyboardStyle
+import io.github.soichi11208.zinna.keyboard.TapModel
 import java.io.File
 
 /**
@@ -80,6 +81,23 @@ class ImeSettings(private val context: Context) {
             prefs.edit().putFloat(KEY_FLICK_THRESHOLD, value).apply()
             bumpRevision()
         }
+
+    /** 指のクセ（押す位置のズレ）を覚えて、当たり判定の境目をずらす。 */
+    var tapAdapt: Boolean
+        get() = prefs.getBoolean("tap_adapt", true)
+        set(value) {
+            prefs.edit().putBoolean("tap_adapt", value).apply()
+            bumpRevision()
+        }
+
+    /** リセットした回数。動いているキーボードは、これが変わったら覚えたクセを捨てる。 */
+    val tapResets: Int get() = prefs.getInt("tap_resets", 0)
+
+    /** 覚えた指のクセを消す。 */
+    fun resetTaps() {
+        File(context.applicationContext.filesDir, TapModel.FILE).delete()
+        prefs.edit().putInt("tap_resets", tapResets + 1).apply()
+    }
 
     /** 連打入力（ケータイ入力）。ONだと「あ」を続けて押すと あ→い→う… と変わる。 */
     var toggleInput: Boolean

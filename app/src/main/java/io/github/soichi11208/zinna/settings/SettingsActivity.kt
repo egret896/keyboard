@@ -300,6 +300,8 @@ private fun InputFeelCard() {
     var threshold by remember { mutableStateOf(settings.flickThresholdDp) }
     var toggleInput by remember { mutableStateOf(settings.toggleInput) }
     var halfSpace by remember { mutableStateOf(settings.alwaysHalfSpace) }
+    var tapAdapt by remember { mutableStateOf(settings.tapAdapt) }
+    var tapReset by remember { mutableStateOf(false) }
 
     SectionCard("打ち心地") {
         Text("フリック感度", style = MaterialTheme.typography.bodyLarge)
@@ -317,6 +319,17 @@ private fun InputFeelCard() {
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             )
             Text("鈍感", style = MaterialTheme.typography.bodySmall)
+        }
+
+        HorizontalDivider()
+
+        SettingSwitch(
+            title = "指のクセに合わせる",
+            body = "いつも押す位置のズレを覚えて、見た目はそのままで、キーの当たり判定だけを少しずらします。覚えるのはズレの平均だけで、打った文字は残しません",
+            checked = tapAdapt,
+        ) { tapAdapt = it; settings.tapAdapt = it }
+        TextButton(onClick = { settings.resetTaps(); tapReset = true }, enabled = !tapReset) {
+            Text(if (tapReset) "覚えたクセを消しました" else "覚えた指のクセをリセット")
         }
 
         HorizontalDivider()

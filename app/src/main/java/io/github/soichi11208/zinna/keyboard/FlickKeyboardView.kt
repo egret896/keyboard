@@ -201,6 +201,7 @@ class FlickKeyboardView @JvmOverloads constructor(
             if (gaugeProgress() >= 1f) {
                 gaugeKey = null
                 gaugeDone = true // 指を離すまで、もう一度ためない（押し続けてもアニメが繰り返さない）
+                tapModel?.discardPending()
                 clearAllListener?.invoke()
                 playClearWave()
                 invalidate()
@@ -256,6 +257,38 @@ class FlickKeyboardView @JvmOverloads constructor(
     private val releasing = ArrayList<Releasing>()
 
     private var placedKeys: List<PlacedKey> = emptyList()
+
+    // ------------------------------------------------------------ 指のクセ
+
+    /** 指のクセ。null なら使わない（見た目どおりの当たり判定）。 */
+    var tapModel: TapModel? = null
+
+    /** false の間（パスワードの欄など）は、クセを使うだけで覚えない。 */
+    var tapLearning: Boolean = true
+
+    private var tapSurface = ""
+    private var tapCells: List<TapModel.Cell> = emptyList()
+
+    private fun refreshTapCells() {
+        val current = layout
+        val gap = theme.keyGapDp * resources.displayMetrics.density
+        tapSurface = current?.let {
+            TapModel.surfaceId(it, resources.configuration.screenWidthDp >= WIDE_DP, oneHand)
+        }.orEmpty()
+        tapCells = placedKeys.map {
+            val b = it.bounds
+            TapModel.Cell(
+                b.left - gap, b.top - gap, b.right + gap, b.bottom + gap,
+                learns = it.spec.style == KeyStyle.CHARACTER && !it.spec.repeatable,
+            )
+        }
+    }
+
+    private fun learnTap(touch: Touch) {
+        if (!tapLearning) return
+        val index = placedKeys.indexOfFirst { it === touch.key }
+        tapModel?.onTap(tapSurface, tapCells, index, touch.downX, touch.downY, touch.direction, SystemClock.uptimeMillis())
+    }
     private val activeTouches = mutableMapOf<Int, Touch>()
 
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -319,6 +352,7 @@ class FlickKeyboardView @JvmOverloads constructor(
         } else {
             emptyList()
         }
+        refreshTapCells()
     }
 
     // ------------------------------------------------------------ 片手モード
@@ -1383,7 +1417,11 @@ class FlickKeyboardView @JvmOverloads constructor(
             if (asideSwap.contains(x, y)) { oneHandListener?.invoke(1); return }
             if (asideExit.contains(x, y)) { oneHandListener?.invoke(0); return }
         }
-        val key = hitKey(x, y) ?: return
+        val plain = hitKey(x, y) ?: return
+        // 見た目のキーを出発点に、指のクセのぶんだけ境目をずらして決め直す
+        val key = tapModel?.let { m ->
+            placedKeys.getOrNull(m.resolve(tapSurface, tapCells, placedKeys.indexOfFirst { it === plain }, x, y))
+        } ?: plain
         // A new finger means the previous key is settled; commit it rather than letting a stray
         // move event on the old pointer rewrite it.
         activeTouches.values.forEach { commit(it); pressFades[it.key] = SystemClock.uptimeMillis() }
@@ -1513,6 +1551,7 @@ class FlickKeyboardView @JvmOverloads constructor(
 
     private fun commit(touch: Touch) {
         if (touch.firedOnPress) return
+        learnTap(touch)
         emit(touch)
     }
 
@@ -1529,6 +1568,7 @@ class FlickKeyboardView @JvmOverloads constructor(
             invalidate()
             return
         }
+        if (output.action is KeyAction.Backspace) tapModel?.onBackspace(SystemClock.uptimeMillis())
         listener?.onKeyOutput(shiftApplied(output), touch.key.spec, touch.direction)
         if (shift == ShiftState.ONCE && output.action is KeyAction.Input) {
             shift = ShiftState.OFF
@@ -1580,6 +1620,7 @@ class FlickKeyboardView @JvmOverloads constructor(
     private fun scheduleRepeat(key: KeySpec) {
         val runnable = object : Runnable {
             override fun run() {
+                if (key.center.action is KeyAction.Backspace) tapModel?.onBackspace(SystemClock.uptimeMillis())
                 listener?.onKeyOutput(key.center, key, FlickDirection.CENTER)
                 if (theme.hapticFeedback) {
                     performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
@@ -1617,6 +1658,9 @@ class FlickKeyboardView @JvmOverloads constructor(
         const val ENTER_DONE = 4
         const val ENTER_GO = 5
         const val ENTER_PREVIOUS = 6
+
+        /** 画面の幅がこれ以上なら「Fold を開いている」として、指のクセを分けて覚える。 */
+        private const val WIDE_DP = 600
 
         /** 片手モードのときのキーボードの幅（画面幅に対する割合）。 */
         private const val ONE_HAND_RATIO = 0.8f
